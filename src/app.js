@@ -34,4 +34,8 @@ import searchRouter from "./routes/search.route.js";
 app.use("/api/v1", ingestRouter);
 app.use("/api/v1", searchRouter);
 
+// Error handler must be registered after all routes
+import errorHandler from "./middleware/errorHandler.js";
+app.use(errorHandler);
+
 export default app;

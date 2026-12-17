@@ -5,36 +5,81 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 
 const run = promisify(execFile);
-const model = "whisper-large-v3";
-const MAX_BYTES = 24 * 1024 * 1024; // stay under Groq's 25 MB
-const PART_SECONDS = 1200; // 20-minute parts
+const model = process.env.WHISPER_MODEL || "whisper-large-v3-turbo";
+
+// Groq's free tier allows 1800 seconds of audio per HOUR (ASPH), and rejects
+// any single request longer than that outright (413). Sending 10-minute parts
+// keeps every request well under the cap, so the only thing left to do when
+// the hourly budget runs out is wait for it to refill.
+const PART_SECONDS = 600;
+const MAX_RATE_LIMIT_RETRIES = 10;
 
 const AUDIO_DIR = path.resolve("data/audio");
 const TRANSCRIPT_DIR = path.resolve("data/transcripts");
 fs.mkdirSync(TRANSCRIPT_DIR, { recursive: true });
 
-// one Groq call for one file; shifts timestamps by `offset` seconds
-const transcribeFile = async (filePath, offset = 0) => {
-  const transcription = await groqClient.audio.transcriptions.create({
-    file: fs.createReadStream(filePath),
-    model,
-    response_format: "verbose_json",
-    temperature: 0,
-    language: "hi",
-  });
-  return transcription.segments.map((s) => ({
-    start: s.start + offset,
-    end: s.end + offset,
-    text: s.text.trim(),
-  }));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Groq SDK error -> { limit, requested, retryAfter } if it's an audio rate limit
+const parseRateLimit = (error) => {
+  const body = error?.error?.error;
+  if (body?.code !== "rate_limit_exceeded") return null;
+  const msg = body.message || "";
+  const limit = Number(msg.match(/Limit (\d+)/)?.[1]);
+  const requested = Number(msg.match(/Requested (\d+)/)?.[1]);
+  const header = error.headers?.get?.("retry-after");
+  const retryAfter = Number(header) || 60;
+  return { limit, requested, retryAfter };
 };
 
-// cut big audio into 20-min parts with ffmpeg, return sorted part paths
+// one Groq call for one file; shifts timestamps by `offset` seconds.
+// Waits out rate limits (as long as Groq's retry-after says) and retries.
+const transcribeFile = async (filePath, offset = 0, onWait) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const transcription = await groqClient.audio.transcriptions.create({
+        file: fs.createReadStream(filePath),
+        model,
+        response_format: "verbose_json",
+        temperature: 0,
+        language: "hi",
+      });
+      return transcription.segments.map((s) => ({
+        start: s.start + offset,
+        end: s.end + offset,
+        text: s.text.trim(),
+      }));
+    } catch (error) {
+      const rl = parseRateLimit(error);
+      if (!rl || attempt > MAX_RATE_LIMIT_RETRIES) throw error;
+
+      // Waiting can't help a request bigger than the whole hourly budget
+      if (rl.requested && rl.limit && rl.requested > rl.limit) {
+        throw new Error(
+          `Audio part (${rl.requested}s) exceeds Groq's hourly limit (${rl.limit}s); lower PART_SECONDS`,
+        );
+      }
+
+      const waitSec = rl.retryAfter + 2;
+      console.log(
+        `Groq rate limit hit, waiting ${Math.ceil(waitSec / 60)} min before retrying ${path.basename(filePath)}`,
+      );
+      onWait?.(Date.now() + waitSec * 1000);
+      await sleep(waitSec * 1000);
+      onWait?.(null);
+    }
+  }
+};
+
+// cut audio into fixed-length parts with ffmpeg, return sorted part paths
 const splitAudio = async (audioPath, videoId) => {
   const partsDir = path.join(AUDIO_DIR, `${videoId}_parts`);
+  fs.rmSync(partsDir, { recursive: true, force: true });
   fs.mkdirSync(partsDir, { recursive: true });
-  await run("ffmpeg", [
+  await run(process.env.FFMPEG_PATH || "ffmpeg", [
     "-y",
+    "-loglevel",
+    "error",
     "-i",
     audioPath,
     "-f",
@@ -47,41 +92,60 @@ const splitAudio = async (audioPath, videoId) => {
   ]);
   const parts = fs
     .readdirSync(partsDir)
+    .filter((f) => f.endsWith(".mp3"))
     .sort()
     .map((f) => path.join(partsDir, f));
   return { partsDir, parts };
 };
 
-export const transCribeVideoId = async (videoId) => {
+/**
+ * Transcribe one video. Each 10-minute part's transcript is cached as soon as
+ * it's done, so if ingest stops midway (rate limit, crash, restart) the next
+ * run picks up from the first unfinished part instead of starting over.
+ *
+ * options.onWait(untilMs | null) is called while waiting on Groq's rate limit.
+ */
+export const transCribeVideoId = async (videoId, { onWait } = {}) => {
   const audioPath = path.join(AUDIO_DIR, `${videoId}.mp3`);
   const transcriptPath = path.join(TRANSCRIPT_DIR, `${videoId}.json`);
 
   if (fs.existsSync(transcriptPath)) {
     return JSON.parse(fs.readFileSync(transcriptPath, "utf-8"));
   }
+  if (!fs.existsSync(audioPath)) {
+    throw new Error(`Audio not downloaded for ${videoId}`);
+  }
+
+  const partCacheDir = path.join(TRANSCRIPT_DIR, `${videoId}_parts`);
+  fs.mkdirSync(partCacheDir, { recursive: true });
 
   try {
-    let segments = [];
+    const { partsDir, parts } = await splitAudio(audioPath, videoId);
+    const segments = [];
 
-    if (fs.statSync(audioPath).size <= MAX_BYTES) {
-      segments = await transcribeFile(audioPath);
-    } else {
-      console.log(`${videoId} is over 24 MB, splitting...`);
-      const { partsDir, parts } = await splitAudio(audioPath, videoId);
-      for (let i = 0; i < parts.length; i++) {
-        const partSegments = await transcribeFile(parts[i], i * PART_SECONDS);
-        segments.push(...partSegments);
+    for (let i = 0; i < parts.length; i++) {
+      const cachePath = path.join(partCacheDir, `part_${i}.json`);
+      let partSegments;
+
+      if (fs.existsSync(cachePath)) {
+        partSegments = JSON.parse(fs.readFileSync(cachePath, "utf-8"));
+      } else {
+        partSegments = await transcribeFile(parts[i], i * PART_SECONDS, onWait);
+        fs.writeFileSync(cachePath, JSON.stringify(partSegments));
+        console.log(`${videoId}: part ${i + 1}/${parts.length} transcribed`);
       }
-      fs.rmSync(partsDir, { recursive: true, force: true });
+      segments.push(...partSegments);
     }
 
     fs.writeFileSync(
       transcriptPath,
       JSON.stringify({ videoId, segments }, null, 2),
     );
+    fs.rmSync(partsDir, { recursive: true, force: true });
+    fs.rmSync(partCacheDir, { recursive: true, force: true });
     return { videoId, segments };
   } catch (error) {
-    console.log("Error while transcription: ", error);
+    console.log(`Error while transcribing ${videoId}:`, error.message);
     throw error;
   }
 };
