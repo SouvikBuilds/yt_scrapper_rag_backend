@@ -39,7 +39,8 @@ const YTDL_OPTIONS = {
   ...(CONVERT_TO_MP3 && {
     extractAudio: true,
     audioFormat: "mp3",
-    audioQuality: "64K",
+    audioQuality: "32K",
+    postprocessorArgs: "ffmpeg:-ac 1",
   }),
   ...(process.env.FFMPEG_PATH && { ffmpegLocation: process.env.FFMPEG_PATH }),
   retries: 5,
@@ -77,7 +78,7 @@ function convertToMp3(videoId, file) {
       "-c:a",
       "libmp3lame",
       "-b:a",
-      "64k",
+      "32k",
       "-f",
       "mp3",
       tmp,
