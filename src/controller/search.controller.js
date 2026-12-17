@@ -3,6 +3,7 @@ import ApiResponse from "../utils/ApiResponse.js";
 import ApiError from "../utils/ApiError.js";
 import { embedText } from "../services/embedder.js";
 import { judgeChunks } from "../services/answer.js";
+import { rewriteQuery } from "../services/queryRewriter.js";
 
 const searchThresHold = 0.3;
 
@@ -13,8 +14,22 @@ export const searchDigest = async (req, res) => {
       throw new ApiError(400, "Query or playlistId is missing");
     }
 
-    const embeddingText = await embedText(query);
-    const searchResult = await searchChunks(embeddingText, playlistId, 20);
+    const queries = await rewriteQuery(query);
+
+    // search every version in parallel
+    const allHits = await Promise.all(
+      queries.map(async (q) =>
+        searchChunks(await embedText(q), playlistId, 20),
+      ),
+    );
+
+    // merge: same chunk can come from several queries, keep its best score
+    const best = new Map();
+    for (const hit of allHits.flat()) {
+      const prev = best.get(hit.id);
+      if (!prev || hit.score > prev.score) best.set(hit.id, hit);
+    }
+    const searchResult = [...best.values()].sort((a, b) => b.score - a.score);
 
     if (searchResult.length === 0 || searchResult[0].score < searchThresHold) {
       return res.status(200).json(
