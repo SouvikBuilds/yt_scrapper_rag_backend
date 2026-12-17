@@ -123,3 +123,7 @@ dist
 
 test.js
 # End of https://mrkandreev.name/snippets/gitignore-generator/#Node
+
+# Generated data
+data/audio/
+data/transcripts/
