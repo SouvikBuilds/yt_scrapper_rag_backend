@@ -5,7 +5,17 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 
 const run = promisify(execFile);
-const model = process.env.WHISPER_MODEL || "whisper-large-v3-turbo";
+const model = process.env.WHISPER_MODEL || "whisper-large-v3";
+
+// Groq bills Whisper by audio DURATION (seconds), not file size, so bitrate
+// doesn't help with the hourly limit. Speeding audio up (WHISPER_SPEED=1.5)
+// costs fewer seconds and timestamps are scaled back, BUT in testing on these
+// Hindi lectures whisper-large-v3 at 1.5x silently skipped ~20 s of speech in
+// a 90 s clip. So it's off by default; only enable it if you accept gaps.
+const SPEED = Math.min(
+  2,
+  Math.max(1, Number(process.env.WHISPER_SPEED) || 1),
+);
 
 // Groq's free tier allows 1800 seconds of audio per HOUR (ASPH), and rejects
 // any single request longer than that outright (413). Sending 10-minute parts
@@ -32,7 +42,8 @@ const parseRateLimit = (error) => {
   return { limit, requested, retryAfter };
 };
 
-// one Groq call for one file; shifts timestamps by `offset` seconds.
+// one Groq call for one file. Timestamps come back in sped-up time: multiply
+// by SPEED to get original time, then shift by `offset` (original seconds).
 // Waits out rate limits (as long as Groq's retry-after says) and retries.
 const transcribeFile = async (filePath, offset = 0, onWait) => {
   for (let attempt = 1; ; attempt++) {
@@ -45,8 +56,8 @@ const transcribeFile = async (filePath, offset = 0, onWait) => {
         language: "hi",
       });
       return transcription.segments.map((s) => ({
-        start: s.start + offset,
-        end: s.end + offset,
+        start: s.start * SPEED + offset,
+        end: s.end * SPEED + offset,
         text: s.text.trim(),
       }));
     } catch (error) {
@@ -71,7 +82,8 @@ const transcribeFile = async (filePath, offset = 0, onWait) => {
   }
 };
 
-// cut audio into fixed-length parts with ffmpeg, return sorted part paths
+// cut audio into parts of PART_SECONDS (of sped-up audio) with ffmpeg.
+// Each part covers PART_SECONDS * SPEED seconds of the original video.
 const splitAudio = async (audioPath, videoId) => {
   const partsDir = path.join(AUDIO_DIR, `${videoId}_parts`);
   fs.rmSync(partsDir, { recursive: true, force: true });
@@ -86,8 +98,9 @@ const splitAudio = async (audioPath, videoId) => {
     "segment",
     "-segment_time",
     String(PART_SECONDS),
-    "-c",
-    "copy",
+    ...(SPEED === 1
+      ? ["-c", "copy"]
+      : ["-filter:a", `atempo=${SPEED}`, "-ac", "1", "-c:a", "libmp3lame", "-b:a", "32k"]),
     path.join(partsDir, "part_%03d.mp3"),
   ]);
   const parts = fs
@@ -121,16 +134,27 @@ export const transCribeVideoId = async (videoId, { onWait } = {}) => {
 
   try {
     const { partsDir, parts } = await splitAudio(audioPath, videoId);
+    console.log(
+      `${videoId}: ${parts.length} part(s), model ${model}, speed ${SPEED}x`,
+    );
     const segments = [];
 
     for (let i = 0; i < parts.length; i++) {
-      const cachePath = path.join(partCacheDir, `part_${i}.json`);
+      // speed is part of the name: parts cut at another speed cover other times
+      const cachePath = path.join(
+        partCacheDir,
+        SPEED === 1 ? `part_${i}.json` : `part_${i}_x${SPEED}.json`,
+      );
       let partSegments;
 
       if (fs.existsSync(cachePath)) {
         partSegments = JSON.parse(fs.readFileSync(cachePath, "utf-8"));
       } else {
-        partSegments = await transcribeFile(parts[i], i * PART_SECONDS, onWait);
+        partSegments = await transcribeFile(
+          parts[i],
+          i * PART_SECONDS * SPEED,
+          onWait,
+        );
         fs.writeFileSync(cachePath, JSON.stringify(partSegments));
         console.log(`${videoId}: part ${i + 1}/${parts.length} transcribed`);
       }

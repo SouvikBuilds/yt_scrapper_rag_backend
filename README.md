@@ -94,7 +94,8 @@ Now fill in `.env`:
 | `QDRANTURL` | yes | `http://localhost:6333` | Qdrant URL (local or cloud) |
 | `QDRANT_API_KEY` | cloud only | `eyJhb...` | Qdrant Cloud API key. Leave empty for local |
 | `NAMESPACE` | yes | `6f1c2a7e-...` | Any UUID, used to build stable chunk IDs. Generate with `node -e "console.log(crypto.randomUUID())"`. **Never change it after ingesting**, or re-ingesting creates duplicates |
-| `WHISPER_MODEL` | no | `whisper-large-v3` | Override the Whisper model (default `whisper-large-v3-turbo`) |
+| `WHISPER_MODEL` | no | `whisper-large-v3-turbo` | Override the Whisper model (default `whisper-large-v3`) |
+| `WHISPER_SPEED` | no | `1.5` | Speed audio up before transcribing to use less of the rate limit (default `1` = off). Whisper may skip speech at higher speeds, see [rate limits](#groq-rate-limits-free-tier) |
 
 Then start Qdrant ([next section](#qdrant-setup-local-or-cloud)) and run:
 
@@ -194,19 +195,19 @@ There are three models. Each can be swapped independently.
 **Where:** `src/services/transcriber.js`
 
 ```js
-const model = process.env.WHISPER_MODEL || "whisper-large-v3-turbo";
+const model = process.env.WHISPER_MODEL || "whisper-large-v3";
 ```
 
 The easiest way is to set it in `.env`, no code change needed:
 
 ```env
-WHISPER_MODEL=whisper-large-v3
+WHISPER_MODEL=whisper-large-v3-turbo
 ```
 
 | Model | Notes |
 | --- | --- |
-| `whisper-large-v3-turbo` (default) | Faster and cheaper |
-| `whisper-large-v3` | A bit more accurate, especially for Hindi/Hinglish |
+| `whisper-large-v3` (default) | More accurate, especially for Hindi/Hinglish |
+| `whisper-large-v3-turbo` | Faster and cheaper |
 
 See the current list at https://console.groq.com/docs/speech-to-text.
 
@@ -384,13 +385,16 @@ data/                            # generated, git-ignored
 
 ### Groq rate limits (free tier)
 
-Groq's free tier allows about **1800 seconds (30 min) of audio per hour** for Whisper. That means a long playlist takes hours: roughly 2 hours of ingesting per hour of lectures. The backend handles this for you:
+Groq's free tier allows about **1800 seconds (30 min) of audio per hour** for Whisper. This limit counts audio **duration**, not file size: lowering the bitrate (the 32 kbps in `audio.js`) makes files smaller, which keeps them under Groq's 25 MB file limit, but a 60-min lecture still costs 3600 seconds. That means a long playlist takes hours: roughly 2 hours of ingesting per hour of lectures. The backend handles this for you:
 
 - audio is sent in 10-minute parts, so no single request is too big
 - when the hourly limit is hit, it **waits** for the time Groq asks (the frontend shows "resuming in ~N min") and continues
 - every finished part and video is cached, so after a restart, clicking **Ingest** again continues where it stopped
 
-To go faster, upgrade to Groq's Dev tier at https://console.groq.com/settings/billing.
+To go faster:
+
+- upgrade to Groq's Dev tier at https://console.groq.com/settings/billing
+- or set `WHISPER_SPEED=1.5` to send audio at 1.5× speed, which uses about 33% fewer seconds (timestamps are corrected automatically). **Trade-off:** in testing on Hindi lectures, Whisper skipped some speech at 1.5×, so some topics may not be found.
 
 ### Common errors
 

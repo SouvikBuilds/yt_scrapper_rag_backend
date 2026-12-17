@@ -57,6 +57,20 @@ export const saveChunks = async (chunks, meta) => {
       points.push(point);
     }
 
+    // Drop this video's old chunks first. Chunk IDs come from start times, so a
+    // re-transcribed video (new model, new timings) would otherwise leave its
+    // old chunks behind next to the new ones.
+    const videoIds = [...new Set(chunks.map((c) => c.videoId))];
+    if (videoIds.length) await qdrantClient.delete(collectionName, {
+      wait: true,
+      filter: {
+        must: [
+          { key: "playlistId", match: { value: playlistId } },
+          { key: "videoId", match: { any: videoIds } },
+        ],
+      },
+    });
+
     await qdrantClient.upsert(collectionName, {
       wait: true,
       points,
