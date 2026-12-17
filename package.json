@@ -1,0 +1,28 @@
+{
+  "name": "yt-scraper",
+  "version": "1.0.0",
+  "description": "",
+  "license": "ISC",
+  "author": "Souvik Chatterjee",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node src/index.js",
+    "dev": "nodemon src/index.js"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@qdrant/js-client-rest": "^1.20.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "groq-sdk": "^1.6.0",
+    "uuid": "^14.0.3",
+    "youtube-dl-exec": "^3.1.20"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
