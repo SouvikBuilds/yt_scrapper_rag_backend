@@ -7,6 +7,7 @@ const config = {
   ORIGIN: process.env.ORIGIN,
   GROQ_API_KEY: process.env.GROQ_API_KEY,
   QDRANTURL: process.env.QDRANTURL,
+  QDRANT_API_KEY: process.env.QDRANT_API_KEY,
   NAMESPACE: process.env.NAMESPACE,
 };
 
