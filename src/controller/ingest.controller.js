@@ -4,13 +4,14 @@ import ApiResponse from "../utils/ApiResponse.js";
 import { transCribeVideoId } from "../services/transcriber.js";
 import { getPlaylistId, getVideos } from "../services/youtube.js";
 import { makeChunks } from "../services/chunker.js";
-import { ensureCollection, saveChunks } from "../services/vectorStore.js";
+import { ensureCollection, hasVideo, saveChunks } from "../services/vectorStore.js";
 
 // Ingesting a playlist can take hours on Groq's free tier (1800 audio-seconds
 // per hour), far longer than an HTTP request should stay open. So POST /ingest
 // starts a background job and returns at once; GET /ingest/:playlistId reports
 // its progress. Jobs live in memory: a server restart forgets them, but cached
-// audio and transcripts mean re-ingesting resumes where it stopped.
+// audio and transcripts mean re-ingesting resumes where it stopped. Videos that
+// already have chunks in Qdrant are skipped, so they are never re-transcribed.
 const jobs = new Map();
 
 const runIngest = async (job, playlistUrl) => {
@@ -28,6 +29,13 @@ const runIngest = async (job, playlistUrl) => {
     for (const videoId of videoIds) {
       job.current = { videoId, title: titleOf[videoId] || "Untitled" };
       try {
+        if (await hasVideo(job.playlistId, videoId)) {
+          job.done += 1;
+          job.skipped += 1;
+          console.log(`Video ${job.done}/${job.total}: ${videoId} already in Qdrant, skipped`);
+          continue;
+        }
+
         const transcribed = await transCribeVideoId(videoId, {
           onWait: (until) => {
             job.waitingUntil = until;
@@ -96,6 +104,7 @@ const startIngest = async (req, res) => {
     total: 0,
     done: 0,
     totalChunks: 0,
+    skipped: 0,
     failed: [],
     current: null,
     waitingUntil: null,
