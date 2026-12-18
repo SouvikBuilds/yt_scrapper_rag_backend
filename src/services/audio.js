@@ -1,6 +1,5 @@
 import fs from "fs";
 import path from "path";
-import { getPlaylistId, getVideos } from "./youtube.js";
 import youtubeDl from "youtube-dl-exec";
 import { execFileSync } from "child_process";
 
@@ -109,12 +108,8 @@ async function downloadOne(videoId) {
   }
 }
 
-export async function downloadPlaylistAudio(playlistUrl) {
-  const videos = await getVideos(getPlaylistId(playlistUrl));
-  // A playlist can list the same video more than once: keep each ID once,
-  // so it is downloaded, transcribed and counted only once.
-  const videoIds = [...new Set(videos.map((v) => v.videoId))];
-
+// Download audio for these videos (ones already on disk are skipped).
+export async function downloadAudio(videoIds) {
   for (const videoId of videoIds) {
     const existing = existingAudio(videoId);
     if (existing && (!CONVERT_TO_MP3 || existing.endsWith(".mp3"))) continue;

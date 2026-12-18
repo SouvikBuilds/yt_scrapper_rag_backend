@@ -117,10 +117,18 @@ const splitAudio = async (audioPath, videoId) => {
  * run picks up from the first unfinished part instead of starting over.
  *
  * options.onWait(untilMs | null) is called while waiting on Groq's rate limit.
+ * options.fresh: drop this video's cached transcript and parts first, so it is
+ * transcribed again from the audio (e.g. after switching Whisper models).
  */
-export const transCribeVideoId = async (videoId, { onWait } = {}) => {
+export const transCribeVideoId = async (videoId, { onWait, fresh = false } = {}) => {
   const audioPath = path.join(AUDIO_DIR, `${videoId}.mp3`);
   const transcriptPath = path.join(TRANSCRIPT_DIR, `${videoId}.json`);
+  const partCacheDir = path.join(TRANSCRIPT_DIR, `${videoId}_parts`);
+
+  if (fresh) {
+    fs.rmSync(transcriptPath, { force: true });
+    fs.rmSync(partCacheDir, { recursive: true, force: true });
+  }
 
   if (fs.existsSync(transcriptPath)) {
     return JSON.parse(fs.readFileSync(transcriptPath, "utf-8"));
@@ -129,7 +137,6 @@ export const transCribeVideoId = async (videoId, { onWait } = {}) => {
     throw new Error(`Audio not downloaded for ${videoId}`);
   }
 
-  const partCacheDir = path.join(TRANSCRIPT_DIR, `${videoId}_parts`);
   fs.mkdirSync(partCacheDir, { recursive: true });
 
   try {

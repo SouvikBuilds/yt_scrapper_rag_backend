@@ -1,4 +1,14 @@
-import groqClient from "../config/groq.js";
+import { askJson } from "./groqJson.js";
+
+const schema = {
+  type: "object",
+  properties: {
+    relevant: { type: "array", items: { type: "integer" } },
+    answer: { type: "string" },
+  },
+  required: ["relevant", "answer"],
+  additionalProperties: false,
+};
 
 export const judgeChunks = async (query, chunks) => {
   const numbered = chunks
@@ -17,23 +27,20 @@ Reply with JSON only:
 {"relevant": [chunk numbers], "answer": "2-3 line answer in simple Hinglish, using only these chunks"}
 If none are relevant: {"relevant": [], "answer": ""}`;
 
-  const completion = await groqClient.chat.completions.create({
-    model: "openai/gpt-oss-20b",
-    messages: [{ role: "user", content: prompt }],
-    response_format: { type: "json_object" },
-    temperature: 0,
-  });
-
   try {
-    const parsed = JSON.parse(completion.choices[0].message.content);
+    const parsed = await askJson(prompt, "judgement", schema);
     const relevant = Array.isArray(parsed.relevant) ? parsed.relevant : [];
     return {
-      picked: relevant
-        .filter((n) => n >= 1 && n <= chunks.length)
+      picked: [...new Set(relevant)]
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= chunks.length)
         .map((n) => chunks[n - 1]),
-      answer: parsed.answer || "",
+      answer: typeof parsed.answer === "string" ? parsed.answer : "",
     };
-  } catch {
-    return { picked: [], answer: "" };
+  } catch (error) {
+    // The judge is a filter on top of vector search, not the search itself:
+    // if Groq fails, show the vector hits unfiltered rather than an error or
+    // a false "not covered".
+    console.log("Judging chunks failed, returning search hits as-is:", error.message);
+    return { picked: chunks, answer: "" };
   }
 };

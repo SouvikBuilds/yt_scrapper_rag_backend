@@ -62,7 +62,9 @@ export const saveChunks = async (chunks, meta) => {
 
     for await (const chunk of chunks) {
       const point = {
-        id: v5(chunk.videoId + "_" + chunk.start, NAMESPACE),
+        // playlistId is part of the ID: a video in two playlists gets its own
+        // points in each, instead of one playlist's ingest overwriting the other's.
+        id: v5(`${playlistId}_${chunk.videoId}_${chunk.start}`, NAMESPACE),
         vector: await embedText(chunk.text),
         payload: {
           playlistId,
