@@ -2,7 +2,7 @@
   "name": "yt-scraper",
   "version": "1.0.0",
   "description": "",
-  "license": "ISC",
+  "license": "MIT",
   "author": "Souvik Chatterjee",
   "type": "module",
   "main": "index.js",
