@@ -96,6 +96,9 @@ Now fill in `.env`:
 | `NAMESPACE` | yes | `6f1c2a7e-...` | Any UUID, used to build stable chunk IDs. Generate with `node -e "console.log(crypto.randomUUID())"`. **Never change it after ingesting**, or re-ingesting creates duplicates |
 | `WHISPER_MODEL` | no | `whisper-large-v3-turbo` | Override the Whisper model (default `whisper-large-v3`) |
 | `WHISPER_SPEED` | no | `1.5` | Speed audio up before transcribing to use less of the rate limit (default `1` = off). Whisper may skip speech at higher speeds, see [rate limits](#groq-rate-limits-free-tier) |
+| `YT_COOKIES_FROM_BROWSER` | no | `chrome` | Use this browser's YouTube login for downloads (`chrome`, `firefox`, `safari`...). Only needed for "confirm you're not a bot" errors |
+| `YT_COOKIES_FILE` | no | `./cookies.txt` | Same, from an exported cookies file, for servers without a browser. Takes priority over the browser setting. Never commit this file |
+| `YT_DOWNLOAD_DELAY_MS` | no | `3000` | Minimum pause between downloads in ms (default `3000`, `0` = off) |
 
 Then start Qdrant ([next section](#qdrant-setup-local-or-cloud)) and run:
 
@@ -408,6 +411,7 @@ To go faster:
 | Qdrant Cloud `Unauthorized` / 403 | Set `QDRANT_API_KEY`, and make sure the URL ends with `:6333` |
 | `Vector dimension error` | You changed the embedding model but not `embeddingSize`/collection. See [embedding model](#3-embedding-model-local-hugging-face) |
 | Downloads fail with 403 / `Skipped <id>` | YouTube occasionally blocks requests; the code retries. Update yt-dlp to the latest version: `npm rebuild youtube-dl-exec` |
+| `Sign in to confirm you're not a bot` | YouTube has flagged your IP. Turn off any VPN, wait a few hours and ingest again. If it persists, set `YT_COOKIES_FROM_BROWSER` or `YT_COOKIES_FILE` in `.env` and restart. Heavy use can get the account restricted, so use a spare one |
 | `spawn ffmpeg ENOENT` | Install ffmpeg, or set `FFMPEG_PATH=/path/to/ffmpeg` in `.env` |
 | `yt-dlp` / `python3: not found` | Install Python 3.9+ |
 | Search says "not covered" for a topic you know is there | Wait until those videos are ingested, try other words, or lower `searchThresHold` |

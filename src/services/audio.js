@@ -1,3 +1,4 @@
+import "../config/envConfig.js"; // loads .env before the settings below
 import fs from "fs";
 import path from "path";
 import youtubeDl from "youtube-dl-exec";
@@ -28,7 +29,22 @@ if (!CONVERT_TO_MP3) {
   console.warn("ffmpeg not found: saving audio as m4a/webm instead of mp3.");
 }
 
+// Optional YouTube login, for "Sign in to confirm you're not a bot" errors.
+// A cookies.txt file (servers) wins over reading a local browser's cookies.
+function cookieOptions() {
+  const file = process.env.YT_COOKIES_FILE?.trim();
+  const browser = process.env.YT_COOKIES_FROM_BROWSER?.trim();
+  if (file) return { cookies: path.resolve(file) };
+  if (browser) return { cookiesFromBrowser: browser };
+  return {};
+}
+
+// Pause between downloads, so long playlists look less like a bot.
+const delaySetting = Number(process.env.YT_DOWNLOAD_DELAY_MS?.trim() || 3000);
+const DOWNLOAD_DELAY_MS = delaySetting >= 0 ? delaySetting : 3000;
+
 const YTDL_OPTIONS = {
+  ...cookieOptions(),
   // YouTube now requires a JS runtime to solve its player challenges. yt-dlp
   // only looks for deno by default; point it at the Node binary running this
   // process. Without this, the stream URLs it gets back often return 403.
@@ -110,6 +126,7 @@ async function downloadOne(videoId) {
 
 // Download audio for these videos (ones already on disk are skipped).
 export async function downloadAudio(videoIds) {
+  let requested = false;
   for (const videoId of videoIds) {
     const existing = existingAudio(videoId);
     if (existing && (!CONVERT_TO_MP3 || existing.endsWith(".mp3"))) continue;
@@ -120,6 +137,9 @@ export async function downloadAudio(videoIds) {
         console.log(`Converted ${videoId} to mp3`);
         continue;
       }
+      // Wait before every download but the first, adding up to 50% at random.
+      if (requested) await sleep(DOWNLOAD_DELAY_MS * (1 + Math.random() / 2));
+      requested = true;
       await downloadOne(videoId);
       console.log(`Downloaded ${videoId}`);
     } catch (err) {

@@ -127,3 +127,6 @@ test.js
 # Generated data
 data/audio/
 data/transcripts/
+
+# Exported YouTube cookies (account access)
+*cookies*.txt
