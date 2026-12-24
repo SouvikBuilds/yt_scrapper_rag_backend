@@ -124,9 +124,16 @@ async function downloadOne(videoId) {
   }
 }
 
+// YouTube has flagged this IP/session: every further request fails the same way
+// and can prolong the block. (YouTube's message uses a curly apostrophe.)
+const isBotCheck = (msg) => /confirm you.re not a bot/i.test(msg);
+
 // Download audio for these videos (ones already on disk are skipped).
+// After a bot check, stops requesting new ones but still converts local files.
 export async function downloadAudio(videoIds) {
   let requested = false;
+  let blocked = false;
+  let notAttempted = 0;
   for (const videoId of videoIds) {
     const existing = existingAudio(videoId);
     if (existing && (!CONVERT_TO_MP3 || existing.endsWith(".mp3"))) continue;
@@ -137,6 +144,10 @@ export async function downloadAudio(videoIds) {
         console.log(`Converted ${videoId} to mp3`);
         continue;
       }
+      if (blocked) {
+        notAttempted += 1;
+        continue;
+      }
       // Wait before every download but the first, adding up to 50% at random.
       if (requested) await sleep(DOWNLOAD_DELAY_MS * (1 + Math.random() / 2));
       requested = true;
@@ -144,7 +155,17 @@ export async function downloadAudio(videoIds) {
       console.log(`Downloaded ${videoId}`);
     } catch (err) {
       console.error(`Skipped ${videoId}: ${err.message}`);
+      if (isBotCheck(err.message)) {
+        blocked = true;
+        console.error(
+          "YouTube bot check: stopping downloads. Refresh the YouTube login " +
+            "(YT_COOKIES_FILE or YT_COOKIES_FROM_BROWSER), then ingest again.",
+        );
+      }
     }
+  }
+  if (notAttempted) {
+    console.error(`${notAttempted} more videos not attempted (bot check)`);
   }
 
   return videoIds;
